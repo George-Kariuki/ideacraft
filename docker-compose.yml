@@ -1,0 +1,98 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: ideatecraft-db
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-ideatecraft}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ideatecraft}
+      POSTGRES_DB: ${POSTGRES_DB:-ideatecraft}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ideatecraft}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - ideatecraft-network
+
+  redis:
+    image: redis:7-alpine
+    container_name: ideatecraft-redis
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks:
+      - ideatecraft-network
+
+  meilisearch:
+    image: getmeili/meilisearch:latest
+    container_name: ideatecraft-meilisearch
+    environment:
+      MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:-masterKey}
+      MEILI_ENV: development
+    ports:
+      - "${MEILI_PORT:-7700}:7700"
+    volumes:
+      - meilisearch_data:/meili_data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:7700/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - ideatecraft-network
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ideatecraft-api
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-ideatecraft}:${POSTGRES_PASSWORD:-ideatecraft}@db:5432/${POSTGRES_DB:-ideatecraft}
+      SECRET_KEY: ${SECRET_KEY:-dev-secret-key-change-in-production}
+      JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
+      JWT_EXPIRATION_HOURS: ${JWT_EXPIRATION_HOURS:-24}
+      CORS_ORIGINS: ${CORS_ORIGINS:-*}
+      REDIS_URL: redis://redis:6379/0
+      MEILI_URL: http://meilisearch:7700
+      MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:-masterKey}
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      meilisearch:
+        condition: service_healthy
+    networks:
+      - ideatecraft-network
+    restart: unless-stopped
+
+  nginx:
+    image: nginx:alpine
+    container_name: ideatecraft-nginx
+    ports:
+      - "${NGINX_PORT:-80}:80"
+    volumes:
+      - ./docker/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - api
+    networks:
+      - ideatecraft-network
+    restart: unless-stopped
+
+networks:
+  ideatecraft-network:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  meilisearch_data:
+
